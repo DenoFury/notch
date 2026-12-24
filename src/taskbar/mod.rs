@@ -680,8 +680,21 @@ impl Bars {
         if crate::config::test_path("apps.txt").is_some_and(|f| f.exists()) {
             self.tray.clear();
         }
+        let new: Vec<host::Icon> = self.tray.iter().filter(|t| !self.shown(st, t)).cloned().collect();
         if let Some(f) = self.flyout.as_mut().filter(|f| f.open) {
-            // an open flyout keeps its places; only pictures and names change
+            // an open flyout keeps its places; new ones come after them
+            let had = f.list.len();
+            for n in new {
+                if self.drag.is_none() && !f.list.iter().any(|i| (i.hwnd, i.uid) == (n.hwnd, n.uid)) {
+                    f.list.push(n);
+                }
+            }
+            if f.list.len() > had {
+                f.hover = None;
+                if let Some(t) = &mut self.tip {
+                    t.hide();
+                }
+            }
             for i in &mut f.list {
                 if let Some(n) = self.tray.iter().find(|n| (n.hwnd, n.uid) == (i.hwnd, i.uid)) {
                     *i = n.clone();

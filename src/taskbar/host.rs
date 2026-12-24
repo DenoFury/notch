@@ -41,6 +41,8 @@ impl Icon {
 
 static ICONS: Mutex<Vec<Icon>> = Mutex::new(Vec::new());
 static HOST: AtomicIsize = AtomicIsize::new(0);
+/// How long after the start the apps are asked for their icons, in ms.
+const ASK: u128 = 700;
 static TOLD: AtomicBool = AtomicBool::new(false);
 
 /// One Shell_NotifyIcon call as it travels between programs (always the 32-bit layout).
@@ -252,25 +254,39 @@ pub fn start(r: RECT) {
         }
         let _ = tx.send(());
         let Ok(h) = h else { return crate::log::write("tray: no window") };
+        // Explorer comes to the front again a few times after its bar is hidden, and would get the
+        // answers: stay ahead of it, and only ask when that's over
         in_front();
-        let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+        SetTimer(Some(h), 1, 25, None);
+        let begun = std::time::Instant::now();
+        let mut asked = false;
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            if m.message == WM_TIMER && m.hwnd == h {
+                in_front();
+                let ms = begun.elapsed().as_millis();
+                if ms >= ASK && !asked {
+                    asked = true;
+                    let _ = SendNotifyMessageW(HWND_BROADCAST, RegisterWindowMessageW(w!("TaskbarCreated")), WPARAM(0), LPARAM(0));
+                }
+                if ms > 5000 {
+                    let _ = KillTimer(Some(h), 1);
+                }
+                continue;
+            }
             DispatchMessageW(&m);
         }
-        let _ = h;
     });
     let _ = rx.recv();
-    // Notch is still busy starting when its own request comes by
-    crate::app::post(|a| a.show_icon());
     std::thread::spawn(|| {
         let h = HOST.load(SeqCst);
         // the apps get time to answer; when the PC has just started some take longer
-        for wait in [4, 30] {
+        for wait in [2, 4, 30] {
             std::thread::sleep(std::time::Duration::from_secs(wait));
             if h == 0 || HOST.load(SeqCst) != h {
                 return;
             }
+            crate::app::post(|a| a.show_icon()); // Notch may have been too busy to answer itself
             let new = super::quiet::find(&every());
             let mut l = ICONS.lock().unwrap();
             let before = l.len();
@@ -312,6 +328,16 @@ pub fn icons() -> Vec<Icon> {
     let mut l = ICONS.lock().unwrap();
     l.retain(|i| unsafe { IsWindow(Some(HWND(i.hwnd as _))) }.as_bool());
     l.iter().filter(|i| !i.hidden && (i.px.is_some() || !i.tip.is_empty())).cloned().collect()
+}
+
+/// Write down who answered, for tests.
+#[cfg(debug_assertions)]
+pub fn note() {
+    let name = |i: &Icon| i.exe.rsplit('\\').next().unwrap_or("").to_string();
+    let l = every();
+    let said: Vec<_> = l.iter().filter(|i| i.callback != 0).map(name).collect();
+    let quiet: Vec<_> = l.iter().filter(|i| i.callback == 0).map(name).collect();
+    crate::log::write(&format!("tray: answered {said:?}, found {quiet:?}"));
 }
 
 /// All of them, hidden ones too.

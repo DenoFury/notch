@@ -223,7 +223,7 @@ fn draw(c: &Canvas, st: &State, win: &Windows, ic: &Icons, look: &Look, s: &Slot
             if on {
                 lit(1.0, 13.0);
             }
-            if !ic.draw(c, &tray_key(t), px(TRAY, k), cx, cy, TRAY, k) {
+            if !ic.draw(c, &tray_key(t), px(TRAY, k), cx, cy, TRAY, k) && t.px.is_none() {
                 c.text(&first(&t.tip), r.x, cy - 10.0, r.w, 20.0, 13.0, 600, Align::Center, look.fg);
             }
         }

@@ -114,6 +114,7 @@ impl Drop for Watch {
 
 unsafe extern "system" fn shown(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) {
     if object == OBJID_WINDOW.0 && super::wins::class(h).ends_with("TrayWnd") {
+        super::host::in_front();
         crate::app::post(|a| a.bars.windows_bar_shown(&a.st));
     }
 }

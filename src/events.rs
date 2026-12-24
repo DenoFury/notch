@@ -411,6 +411,7 @@ impl App {
             }
             42 => self.bars.open_tray(&self.st),
             43 => self.bars.press_made_up(WM_LBUTTONUP),
+            45 => crate::taskbar::host::note(),
             44 => self.bars.press_made_up(WM_RBUTTONUP),
             // the settings file was changed by a test
             40 => {

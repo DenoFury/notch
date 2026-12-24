@@ -88,7 +88,7 @@ impl Flyout {
                     c.text("Windows tray…", r.x, r.y, r.w, r.h, 11.0, 500, Align::Center, if on { look.fg } else { look.sub });
                     continue;
                 };
-                if !ic.draw(c, &super::tray_key(a), super::px(SIZE, k), r.x + r.w / 2.0, r.y + r.h / 2.0, SIZE, k) {
+                if !ic.draw(c, &super::tray_key(a), super::px(SIZE, k), r.x + r.w / 2.0, r.y + r.h / 2.0, SIZE, k) && a.px.is_none() {
                     c.text(&a.tip.chars().take(1).collect::<String>(), r.x, r.y, r.w, r.h, 13.0, 600, Align::Center, look.fg);
                 }
             }
