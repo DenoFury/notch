@@ -35,6 +35,11 @@ fn window_icon(h: isize) -> Option<Pixels> {
     }
 }
 
+/// A tray icon's key without the number of its picture.
+fn place(key: &str) -> &str {
+    &key[..key.rfind(':').map_or(0, |i| i + 1)]
+}
+
 /// How different two pictures of the same size look, 0 to 255.
 fn distance(a: &Pixels, b: &Pixels) -> u32 {
     let sum: u64 = a.px.iter().zip(&b.px).map(|(x, y)| x.abs_diff(*y) as u64).sum();
@@ -106,8 +111,13 @@ impl Icons {
     /// Forget tray pictures that have been replaced.
     pub fn keep_tray(&mut self, live: &HashSet<String>) {
         let keep = |k: &(String, u32)| !k.0.starts_with("tray:") || live.contains(&k.0);
-        self.map.retain(|k, _| keep(k));
         self.asked.retain(keep);
+        // the last one stays until the new one is made, or the icon would flicker
+        let waiting: HashSet<&str> = live.iter().filter(|l| !self.map.keys().any(|k| k.0 == **l)).map(|l| place(l)).collect();
+        let old: Vec<_> = self.map.keys().filter(|k| !keep(k) && !waiting.contains(place(&k.0))).cloned().collect();
+        for k in old {
+            self.map.remove(&k);
+        }
     }
 
     pub fn pixels(&self, key: &str, px: u32) -> Option<&Pixels> {
@@ -117,7 +127,11 @@ impl Icons {
     /// Draw centred on (x, y), `size` DIPs wide, on whole pixels so it stays sharp.
     /// `px`: which of the made sizes to use. False when there's no picture (yet).
     pub fn draw(&self, c: &Canvas, key: &str, px: u32, x: f32, y: f32, size: f32, scale: f32) -> bool {
-        let Some((i, _)) = self.map.get(&(key.to_string(), px)) else { return false };
+        let before = || {
+            let same = |k: &(String, u32)| k.1 == px && k.0.starts_with("tray:") && place(&k.0) == place(key);
+            self.map.iter().filter(|(k, _)| same(k)).max_by_key(|(k, _)| k.0[place(&k.0).len()..].parse::<u32>().unwrap_or(0)).map(|m| m.1)
+        };
+        let Some((i, _)) = self.map.get(&(key.to_string(), px)).or_else(before) else { return false };
         let k = (size * scale / px as f32).max(0.01);
         let (w, h) = (i.w as f32 * k / scale, i.h as f32 * k / scale);
         let snap = |v: f32| (v * scale).round() / scale;

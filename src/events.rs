@@ -409,6 +409,9 @@ impl App {
                 self.st.clips.items = vec![clip("Flight lands at 18:40, terminal 2", 40.0, true), clip("https://www.rust-lang.org/learn", 180.0, false), clip("SELECT name, total FROM orders WHERE total > 100", 700.0, false), clip("Thanks, see you on Friday!", 1500.0, false), clip("#7a3cff", 5400.0, false)];
                 self.island.refresh(&mut self.st);
             }
+            42 => self.bars.open_tray(&self.st),
+            43 => self.bars.press_made_up(WM_LBUTTONUP),
+            44 => self.bars.press_made_up(WM_RBUTTONUP),
             // the settings file was changed by a test
             40 => {
                 let rev = self.st.cfg.rev + 1;

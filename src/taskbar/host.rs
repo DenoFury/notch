@@ -17,7 +17,8 @@ use windows_core::w;
 pub struct Icon {
     pub hwnd: isize,
     pub uid: u32,
-    guid: [u8; 16],
+    pub guid: [u8; 16],
+    /// The message it wants its clicks as; 0 when it never said (see quiet.rs).
     callback: u32,
     version: u32,
     pub tip: String,
@@ -29,6 +30,13 @@ pub struct Icon {
     pub rev: u32,
     /// Where it's drawn on the screen, for apps that ask.
     pub at: RECT,
+}
+
+impl Icon {
+    /// One the app itself said nothing about.
+    pub fn found(hwnd: isize, uid: u32, guid: [u8; 16], tip: String, exe: String, pid: u32, px: Option<Arc<Pixels>>) -> Icon {
+        Icon { hwnd, uid, guid, callback: 0, version: 0, tip, hidden: false, exe, pid, px, rev: 0, at: RECT::default() }
+    }
 }
 
 static ICONS: Mutex<Vec<Icon>> = Mutex::new(Vec::new());
@@ -86,6 +94,11 @@ fn apply(list: &mut Vec<Icon>, c: Call, owner: impl FnOnce(isize) -> (String, u3
     let at = list.iter().position(|i| if guid != [0; 16] { i.guid == guid } else { i.hwnd == c.hwnd && i.uid == c.uid });
     match NOTIFY_ICON_MESSAGE(c.what) {
         NIM_DELETE => {
+            // one we found ourselves may have a guessed window
+            let at = at.or_else(|| {
+                let pid = owner(c.hwnd).1;
+                list.iter().position(|i| pid != 0 && i.callback == 0 && i.guid != [0; 16] && i.pid == pid)
+            });
             list.remove(at?);
             Some(true)
         }
@@ -98,15 +111,18 @@ fn apply(list: &mut Vec<Icon>, c: Call, owner: impl FnOnce(isize) -> (String, u3
             let i = match at {
                 Some(i) => i,
                 // an icon from before Notch started: take it over once it says what it looks like
-                None if NOTIFY_ICON_MESSAGE(c.what) == NIM_ADD || has(NIF_ICON) => {
+                None if c.hwnd != 0 && (NOTIFY_ICON_MESSAGE(c.what) == NIM_ADD || has(NIF_ICON)) => {
                     let (exe, pid) = owner(c.hwnd);
-                    list.push(Icon { hwnd: c.hwnd, uid: c.uid, guid, callback: 0, version: 0, tip: String::new(), hidden: false, exe, pid, px: None, rev: 0, at: RECT::default() });
+                    list.push(Icon::found(c.hwnd, c.uid, guid, String::new(), exe, pid, None));
                     list.len() - 1
                 }
                 None => return None,
             };
             let i = &mut list[i];
-            i.hwnd = c.hwnd;
+            // some only name their guid after the first time (WhatsApp)
+            if c.hwnd != 0 {
+                (i.hwnd, i.uid) = (c.hwnd, c.uid);
+            }
             if has(NIF_MESSAGE) {
                 i.callback = c.callback;
             }
@@ -169,7 +185,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESU
                     let picture = |i: isize| if i == 0 { None } else { img::from_hicon(HICON(i as _)) };
                     let owner = |w: isize| {
                         let pid = super::wins::pid_of(HWND(w as _));
-                        (super::wins::exe_of_pid(pid), pid)
+                        (super::wins::program(pid), pid)
                     };
                     let ours = apply(&mut ICONS.lock().unwrap(), c, owner, picture);
                     if let Some(new) = ours {
@@ -245,6 +261,30 @@ pub fn start(r: RECT) {
         let _ = h;
     });
     let _ = rx.recv();
+    // Notch is still busy starting when its own request comes by
+    crate::app::post(|a| a.show_icon());
+    std::thread::spawn(|| {
+        let h = HOST.load(SeqCst);
+        // the apps get time to answer; when the PC has just started some take longer
+        for wait in [4, 30] {
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            if h == 0 || HOST.load(SeqCst) != h {
+                return;
+            }
+            let new = super::quiet::find(&every());
+            let mut l = ICONS.lock().unwrap();
+            let before = l.len();
+            for i in new {
+                if !l.iter().any(|o| (o.hwnd, o.uid) == (i.hwnd, i.uid) || (i.guid != [0; 16] && o.guid == i.guid)) {
+                    l.push(i);
+                }
+            }
+            if l.len() > before {
+                drop(l);
+                tell();
+            }
+        }
+    });
 }
 
 pub fn stop() {
@@ -274,6 +314,11 @@ pub fn icons() -> Vec<Icon> {
     l.iter().filter(|i| !i.hidden && (i.px.is_some() || !i.tip.is_empty())).cloned().collect()
 }
 
+/// All of them, hidden ones too.
+pub fn every() -> Vec<Icon> {
+    ICONS.lock().unwrap().clone()
+}
+
 pub fn moved(hwnd: isize, uid: u32, r: RECT) {
     if let Some(i) = ICONS.lock().unwrap().iter_mut().find(|i| (i.hwnd, i.uid) == (hwnd, uid)) {
         i.at = r;
@@ -292,6 +337,18 @@ pub enum Press {
 /// Pass a click on to the app, the way Explorer does: the app opens its own window or menu.
 pub fn click(i: &Icon, p: Press) {
     if i.callback == 0 {
+        // through Windows' tray, or by showing it when that doesn't work
+        if let Press::Left | Press::Right = p {
+            unsafe {
+                let _ = AllowSetForegroundWindow(ASFW_ANY); // the click passes through Explorer
+            }
+            let i = i.clone();
+            std::thread::spawn(move || {
+                if !super::quiet::press(&i, p == Press::Right) {
+                    crate::app::post(|a| a.bars.peek_windows());
+                }
+            });
+        }
         return;
     }
     let h = HWND(i.hwnd as _);
@@ -355,6 +412,17 @@ mod tests {
         assert_eq!(go(record(NIM_ADD.0, 2, all, "Two")).unwrap().1.len(), 2);
         assert_eq!(go(record(NIM_DELETE.0, 1, 0, "")).unwrap().1.len(), 1);
         assert!(go(record(NIM_DELETE.0, 1, 0, "")).is_none());
+        // WhatsApp: the first call names its window, later ones only the guid
+        let by_guid = |what: u32, hwnd: u32, flags: u32| {
+            let mut b = record(what, 0, flags | NIF_GUID.0, "Chat");
+            b[12..16].copy_from_slice(&hwnd.to_le_bytes());
+            b[944..960].fill(7);
+            b
+        };
+        assert!(go(by_guid(NIM_MODIFY.0, 0, all)).is_none(), "no window to click on");
+        go(by_guid(NIM_ADD.0, 88, all));
+        let (_, v) = go(by_guid(NIM_MODIFY.0, 0, NIF_TIP.0)).unwrap();
+        assert_eq!((v.len(), v[1].hwnd), (2, 88), "it keeps its window");
         assert!(parse(&[1, 2, 3]).is_none() && parse(&vec![0; 964]).is_none());
         assert!(parse(&record(0, 1, 7, "t")[..100]).is_none(), "cut short");
     }

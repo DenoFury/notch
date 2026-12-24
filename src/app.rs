@@ -449,6 +449,11 @@ impl App {
         Ok(App { msg, st, island, more: Vec::new(), front: Default::default(), settings: Default::default(), wallpaper: Default::default(), usage_rev: u32::MAX, bars: crate::taskbar::Bars::new(msg), desk: crate::desktop::Desk::new(msg), tray: Tray::new(msg), taskbar_created, shot_all: false, chimes: 0, _devices: crate::services::audio::DeviceWatch::new(msg.0 as isize).ok() })
     }
 
+    /// Notch's own icon, again: the tray it was in is a new one.
+    pub fn show_icon(&mut self) {
+        self.tray.add();
+    }
+
     fn started(&mut self) {
         self.st.schedule_reminders();
         self.st.schedule_dnd();

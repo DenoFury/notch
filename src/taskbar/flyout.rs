@@ -101,7 +101,7 @@ impl Flyout {
 
 /// A line or two of text above whatever the pointer is on.
 pub struct Tip {
-    surf: Surface,
+    pub surf: Surface,
     pub on: bool,
 }
 
@@ -117,18 +117,31 @@ impl Tip {
         }
         let look = Look::of(st);
         let w = lines.iter().map(|l| crate::ui::canvas::measure(l, 12.0, 500)).fold(0.0, f32::max).min(320.0) + 25.0;
-        let h = lines.len() as f32 * 17.0 + 12.0;
+        // a long name goes on to the next line
+        let tall: Vec<f32> = lines.iter().map(|l| crate::ui::canvas::wrapped(l, w - 24.0, 12.0, 500).clamp(17.0, 51.0)).collect();
+        let h = tall.iter().sum::<f32>() + 12.0;
         self.surf.scale = scale;
         let s = crate::screens::all().into_iter().find(|s| at.0 >= s.rect.left && at.0 < s.rect.right).unwrap_or_else(crate::screens::primary);
         let pw = (w * scale) as i32;
         let x = (at.0 - pw / 2).clamp(s.rect.left + 6, s.rect.right - pw - 6);
         self.surf.paint(x, at.1 - (h * scale) as i32, w, h, |c| {
             look.panel(c, Rect::new(0.0, 0.0, w, h), 9.0);
-            for (i, l) in lines.iter().enumerate() {
-                c.text(l, 12.0, 6.0 + i as f32 * 17.0, w - 24.0, 17.0, 12.0, 500, Align::Left, if i == 0 { look.fg } else { look.sub });
+            let mut y = 6.0;
+            for (i, (l, t)) in lines.iter().zip(&tall).enumerate() {
+                let fg = if i == 0 { look.fg } else { look.sub };
+                if *t > 17.0 {
+                    c.text_wrap(l, 12.0, y, w - 24.0, *t, 12.0, 500, Align::Left, fg);
+                } else {
+                    c.text(l, 12.0, y, w - 24.0, 17.0, 12.0, 500, Align::Left, fg);
+                }
+                y += t;
             }
         });
         self.on = true;
+        unsafe {
+            // the tray popup comes to the front when it opens, so go above it again
+            let _ = SetWindowPos(self.surf.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
     }
 
     /// The icon being dragged, under the pointer.

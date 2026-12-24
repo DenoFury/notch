@@ -7,6 +7,7 @@ pub mod host;
 mod icons;
 mod keys;
 mod preview;
+mod quiet;
 pub mod winbar;
 pub mod wins;
 
@@ -186,6 +187,24 @@ impl Bars {
         for (i, b) in self.bars.iter_mut().enumerate() {
             b.surf.dump(&format!("bar{i}"));
         }
+        if let Some(f) = self.flyout.as_mut().filter(|f| f.open) {
+            f.surf.dump("flyout");
+        }
+        if let Some(t) = self.tip.as_mut().filter(|t| t.on) {
+            t.surf.dump("tip");
+        }
+    }
+    /// Press the icon the tests made up, never a real one.
+    pub fn press_made_up(&mut self, m: u32) {
+        if let Some(t) = host::icons().into_iter().find(|t| t.tip.starts_with("A made-up icon")) {
+            self.press_tray(&t, m);
+        }
+    }
+    /// Open the tray apps, for tests.
+    pub fn open_tray(&mut self, st: &State) {
+        if let Some(n) = self.bars[0].slots.iter().position(|s| matches!(s.item, Item::More)) {
+            self.toggle_flyout(st, 0, n);
+        }
     }
 }
 
@@ -249,8 +268,7 @@ fn promoted() -> Vec<(String, bool)> {
                 continue;
             }
             let p = String::from_utf16_lossy(&path[..(n as usize / 2).saturating_sub(1)]).to_lowercase();
-            // "{6D809377-…}\App\x.exe": the folder is a code, the rest is enough to recognise it
-            let p = p.split_once('}').map(|x| x.1.to_string()).unwrap_or(p);
+            let p = quiet::tail(&p).to_string();
             let mut on = 0u32;
             let mut n = 4u32;
             let _ = RegGetValueW(k, sub, w!("IsPromoted"), RRF_RT_REG_DWORD, None, Some(&mut on as *mut _ as _), Some(&mut n));
@@ -530,7 +548,7 @@ impl Bars {
         if let Some(b) = st.cfg.get("tray_shown").get(&exe).and_then(Value::as_bool) {
             return b;
         }
-        self.promoted.iter().any(|(p, on)| *on && !p.is_empty() && exe.ends_with(p.as_str()))
+        self.promoted.iter().any(|(p, on)| *on && quiet::same_program(&exe, p))
     }
 
     fn set_shown(&mut self, st: &mut State, i: &host::Icon, on: bool) {
@@ -1182,7 +1200,7 @@ impl Bars {
         self.tell_places();
     }
 
-    fn peek_windows(&mut self) {
+    pub fn peek_windows(&mut self) {
         winbar::peek();
         self.peek = 1;
         self.timer(T_PEEK, 500);
@@ -1213,7 +1231,8 @@ impl Bars {
                     match h.and_then(|h| Some((f.place(h), f.list.get(h)?))) {
                         Some((r, t)) => {
                             host::click(t, Press::Hover);
-                            tip.show(st, &t.tip, ((r.left + r.right) / 2, r.top - 4), f.surf.scale);
+                            // above the whole popup, or it would cover the icons in the row before
+                            tip.show(st, &t.tip, ((r.left + r.right) / 2, f.surf.px.top - 6), f.surf.scale);
                         }
                         None => tip.hide(),
                     }

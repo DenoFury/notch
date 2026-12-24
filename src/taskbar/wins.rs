@@ -32,6 +32,33 @@ pub fn exe_of_pid(pid: u32) -> String {
     }
 }
 
+/// Every program that runs, by number and file name.
+pub fn processes() -> Vec<(u32, String)> {
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(s) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(s, &mut e).is_ok();
+        while more {
+            let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..n])));
+            more = Process32NextW(s, &mut e).is_ok();
+        }
+        let _ = CloseHandle(s);
+    }
+    out
+}
+
+/// The path, or only the file name for a program with more rights than Notch.
+pub fn program(pid: u32) -> String {
+    let exe = exe_of_pid(pid);
+    if !exe.is_empty() || pid == 0 {
+        return exe;
+    }
+    processes().into_iter().find(|p| p.0 == pid).map(|p| p.1).unwrap_or_default()
+}
+
 pub fn exe_of(h: HWND) -> String {
     exe_of_pid(pid_of(h))
 }
